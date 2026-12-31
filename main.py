@@ -2,14 +2,8 @@ import os
 
 _Z256 = b"0" * 256
 _TR = (b"",) * 97 + tuple(_Z256[: 97 + c] + b"1" + _Z256[98 + c :] for c in range(26))
-
-
-def _mget(col, table, ch, int_=int, tr=_TR):
-    m = table[ch]
-    if m is None:
-        m = int_(col.translate(tr[ch]), 2)
-        table[ch] = m
-    return m
+_RC3 = {}
+_RC4 = {}
 
 
 def solve(data: bytes) -> bytes:
@@ -18,6 +12,8 @@ def solve(data: bytes) -> bytes:
     find = data.find
     int_ = int
     tr = _TR
+    rc3 = _RC3
+    rc4 = _RC4
     total_len = len(data)
     pos = 0
 
@@ -77,41 +73,116 @@ def solve(data: bytes) -> bytes:
 
             cols = [data[w0 + p : w_end : stride] for p in range(length)]
             masks = [[None] * 123 for _ in range(length)]
-            n_m1 = n - 1
-            e_bit = 1 << (n_m1 - (epos + 1 - w0) // stride)
-            all_mask = (1 << n) - 1
-
+            e_idx = (epos + 1 - w0) // stride
             spos = find(b"\n" + s + b"\n", w0 - 1, w_end)
-            if spos != -1:
-                s_bit = 1 << (n_m1 - (spos + 1 - w0) // stride)
-                f_vis = f_cur = s_bit
-                f_sz = 1
-                b_vis = b_cur = e_bit
-                b_sz = 1
-                dist = 0
+
+            if length <= 7:
+                rc = rc3.get(n)
+                if rc is None:
+                    m1 = int_(b"1" * n, 8)
+                    rc = rc3[n] = (m1 * 4, tuple(m1 * max(0, 5 - k) for k in range(8)))
+                mm, bases = rc
+                base = bases[length]
+                e_bit = 1 << ((n - 1 - e_idx) * 3 + 2)
+                if spos != -1:
+                    f_vis = f_cur = 1 << ((n - 1 - (spos + 1 - w0) // stride) * 3 + 2)
+                    f_sz = 1
+                    b_vis = b_cur = e_bit
+                    b_sz = 1
+                    dist = 0
+                else:
+                    tot = base
+                    for p in range(length):
+                        ch = s[p]
+                        m = int_(cols[p].translate(tr[ch]), 8)
+                        masks[p][ch] = m
+                        tot += m
+                    if length == 6:
+                        nxt = (tot & (tot << 2)) & mm
+                    elif length == 7:
+                        nxt = (tot & (tot << 1)) & mm
+                    else:
+                        nxt = tot & mm
+                    if not nxt:
+                        append(b"-1")
+                        continue
+                    if nxt & e_bit:
+                        append(b"1")
+                        continue
+                    f_vis = f_cur = nxt
+                    f_sz = nxt.bit_count()
+                    b_vis = b_cur = e_bit
+                    b_sz = 1
+                    dist = 1
+            elif length <= 10:
+                rc = rc4.get(n)
+                if rc is None:
+                    m1 = int_(b"1" * n, 16)
+                    rc = rc4[n] = (m1 * 8, tuple(m1 * max(0, 9 - k) for k in range(11)))
+                mm, bases = rc
+                base = bases[length]
+                e_bit = 1 << ((n - 1 - e_idx) * 4 + 3)
+                if spos != -1:
+                    f_vis = f_cur = 1 << ((n - 1 - (spos + 1 - w0) // stride) * 4 + 3)
+                    f_sz = 1
+                    b_vis = b_cur = e_bit
+                    b_sz = 1
+                    dist = 0
+                else:
+                    tot = base
+                    for p in range(length):
+                        ch = s[p]
+                        m = int_(cols[p].translate(tr[ch]), 16)
+                        masks[p][ch] = m
+                        tot += m
+                    nxt = (tot & (tot << 3) & mm) if length == 10 else (tot & mm)
+                    if not nxt:
+                        append(b"-1")
+                        continue
+                    if nxt & e_bit:
+                        append(b"1")
+                        continue
+                    f_vis = f_cur = nxt
+                    f_sz = nxt.bit_count()
+                    b_vis = b_cur = e_bit
+                    b_sz = 1
+                    dist = 1
             else:
-                ms = [_mget(cols[p], masks[p], s[p]) for p in range(length)]
-                pref = [0] * length
-                acc = all_mask
-                for p in range(length):
-                    pref[p] = acc
-                    acc &= ms[p]
-                suf = all_mask
-                nxt = 0
-                for p in range(length - 1, -1, -1):
-                    nxt |= pref[p] & suf
-                    suf &= ms[p]
-                if not nxt:
-                    append(b"-1")
-                    continue
-                if nxt & e_bit:
-                    append(b"1")
-                    continue
-                f_vis = f_cur = nxt
-                f_sz = nxt.bit_count()
-                b_vis = b_cur = e_bit
-                b_sz = 1
-                dist = 1
+                mm = (1 << n) - 1
+                e_bit = 1 << (n - 1 - e_idx)
+                if spos != -1:
+                    f_vis = f_cur = 1 << (n - 1 - (spos + 1 - w0) // stride)
+                    f_sz = 1
+                    b_vis = b_cur = e_bit
+                    b_sz = 1
+                    dist = 0
+                else:
+                    ms = [0] * length
+                    pref = [0] * length
+                    acc = mm
+                    for p in range(length):
+                        ch = s[p]
+                        m = int_(cols[p].translate(tr[ch]), 2)
+                        masks[p][ch] = m
+                        ms[p] = m
+                        pref[p] = acc
+                        acc &= m
+                    suf = mm
+                    nxt = 0
+                    for p in range(length - 1, -1, -1):
+                        nxt |= pref[p] & suf
+                        suf &= ms[p]
+                    if not nxt:
+                        append(b"-1")
+                        continue
+                    if nxt & e_bit:
+                        append(b"1")
+                        continue
+                    f_vis = f_cur = nxt
+                    f_sz = nxt.bit_count()
+                    b_vis = b_cur = e_bit
+                    b_sz = 1
+                    dist = 1
 
             ans = -1
             if length == 5:
@@ -151,205 +222,196 @@ def solve(data: bytes) -> bytes:
                     cur = f_cur; my_vis = f_vis; oth_cur = b_cur; go_f = True
                 else:
                     cur = b_cur; my_vis = b_vis; oth_cur = f_cur; go_f = False
-                rem = all_mask ^ my_vis
+                rem = mm ^ my_vis
                 nxt = 0
 
                 if length == 5:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        i3 = c3[idx]; m3 = k3[i3]
-                        if m3 is None: m3 = int_(c3.translate(tr[i3]), 2); k3[i3] = m3
-                        i4 = c4[idx]; m4 = k4[i4]
-                        if m4 is None: m4 = int_(c4.translate(tr[i4]), 2); k4[i4] = m4
-                        a01 = m0 & m1; a23 = m2 & m3
-                        d = ((((a01 & (m2 | m3)) | (a23 & (m0 | m1))) & m4) | (a01 & a23)) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - bl // 3
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 8); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 8); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 8); k2[i] = m2
+                        i = c3[idx]; m3 = k3[i]
+                        if m3 is None: m3 = int_(c3.translate(tr[i]), 8); k3[i] = m3
+                        i = c4[idx]; m4 = k4[i]
+                        if m4 is None: m4 = int_(c4.translate(tr[i]), 8); k4[i] = m4
+                        d = (m0 + m1_ + m2 + m3 + m4) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 6:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        i3 = c3[idx]; m3 = k3[i3]
-                        if m3 is None: m3 = int_(c3.translate(tr[i3]), 2); k3[i3] = m3
-                        i4 = c4[idx]; m4 = k4[i4]
-                        if m4 is None: m4 = int_(c4.translate(tr[i4]), 2); k4[i4] = m4
-                        i5 = c5[idx]; m5 = k5[i5]
-                        if m5 is None: m5 = int_(c5.translate(tr[i5]), 2); k5[i5] = m5
-                        a01 = m0 & m1; la = a01 & m2; lm = a01 | (m2 & (m0 | m1))
-                        a34 = m3 & m4; ra = a34 & m5; rm = a34 | (m5 & (m3 | m4))
-                        d = ((la & rm) | (lm & ra)) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - bl // 3
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 8); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 8); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 8); k2[i] = m2
+                        i = c3[idx]; m3 = k3[i]
+                        if m3 is None: m3 = int_(c3.translate(tr[i]), 8); k3[i] = m3
+                        i = c4[idx]; m4 = k4[i]
+                        if m4 is None: m4 = int_(c4.translate(tr[i]), 8); k4[i] = m4
+                        i = c5[idx]; m5 = k5[i]
+                        if m5 is None: m5 = int_(c5.translate(tr[i]), 8); k5[i] = m5
+                        s_ = m0 + m1_ + m2 + m3 + m4 + m5
+                        d = (s_ & (s_ << 2)) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 4:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        i3 = c3[idx]; m3 = k3[i3]
-                        if m3 is None: m3 = int_(c3.translate(tr[i3]), 2); k3[i3] = m3
-                        a01 = m0 & m1; a23 = m2 & m3
-                        d = ((a01 & (m2 | m3)) | (a23 & (m0 | m1))) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - bl // 3
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 8); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 8); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 8); k2[i] = m2
+                        i = c3[idx]; m3 = k3[i]
+                        if m3 is None: m3 = int_(c3.translate(tr[i]), 8); k3[i] = m3
+                        d = (base + m0 + m1_ + m2 + m3) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 7:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        i3 = c3[idx]; m3 = k3[i3]
-                        if m3 is None: m3 = int_(c3.translate(tr[i3]), 2); k3[i3] = m3
-                        i4 = c4[idx]; m4 = k4[i4]
-                        if m4 is None: m4 = int_(c4.translate(tr[i4]), 2); k4[i4] = m4
-                        i5 = c5[idx]; m5 = k5[i5]
-                        if m5 is None: m5 = int_(c5.translate(tr[i5]), 2); k5[i5] = m5
-                        i6 = c6[idx]; m6 = k6[i6]
-                        if m6 is None: m6 = int_(c6.translate(tr[i6]), 2); k6[i6] = m6
-                        a01 = m0 & m1; la = a01 & m2; lm = a01 | (m2 & (m0 | m1))
-                        a34 = m3 & m4; a56 = m5 & m6
-                        ra = a34 & a56; rm = (a34 & (m5 | m6)) | (a56 & (m3 | m4))
-                        d = ((la & rm) | (lm & ra)) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - bl // 3
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 8); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 8); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 8); k2[i] = m2
+                        i = c3[idx]; m3 = k3[i]
+                        if m3 is None: m3 = int_(c3.translate(tr[i]), 8); k3[i] = m3
+                        i = c4[idx]; m4 = k4[i]
+                        if m4 is None: m4 = int_(c4.translate(tr[i]), 8); k4[i] = m4
+                        i = c5[idx]; m5 = k5[i]
+                        if m5 is None: m5 = int_(c5.translate(tr[i]), 8); k5[i] = m5
+                        i = c6[idx]; m6 = k6[i]
+                        if m6 is None: m6 = int_(c6.translate(tr[i]), 8); k6[i] = m6
+                        s_ = m0 + m1_ + m2 + m3 + m4 + m5 + m6
+                        d = (s_ & (s_ << 1)) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 8:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        i3 = c3[idx]; m3 = k3[i3]
-                        if m3 is None: m3 = int_(c3.translate(tr[i3]), 2); k3[i3] = m3
-                        i4 = c4[idx]; m4 = k4[i4]
-                        if m4 is None: m4 = int_(c4.translate(tr[i4]), 2); k4[i4] = m4
-                        i5 = c5[idx]; m5 = k5[i5]
-                        if m5 is None: m5 = int_(c5.translate(tr[i5]), 2); k5[i5] = m5
-                        i6 = c6[idx]; m6 = k6[i6]
-                        if m6 is None: m6 = int_(c6.translate(tr[i6]), 2); k6[i6] = m6
-                        i7 = c7[idx]; m7 = k7[i7]
-                        if m7 is None: m7 = int_(c7.translate(tr[i7]), 2); k7[i7] = m7
-                        a01 = m0 & m1; a23 = m2 & m3; a45 = m4 & m5; a67 = m6 & m7
-                        la = a01 & a23; lm = (a01 & (m2 | m3)) | (a23 & (m0 | m1))
-                        ra = a45 & a67; rm = (a45 & (m6 | m7)) | (a67 & (m4 | m5))
-                        d = ((la & rm) | (lm & ra)) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - (bl >> 2)
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 16); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 16); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 16); k2[i] = m2
+                        i = c3[idx]; m3 = k3[i]
+                        if m3 is None: m3 = int_(c3.translate(tr[i]), 16); k3[i] = m3
+                        i = c4[idx]; m4 = k4[i]
+                        if m4 is None: m4 = int_(c4.translate(tr[i]), 16); k4[i] = m4
+                        i = c5[idx]; m5 = k5[i]
+                        if m5 is None: m5 = int_(c5.translate(tr[i]), 16); k5[i] = m5
+                        i = c6[idx]; m6 = k6[i]
+                        if m6 is None: m6 = int_(c6.translate(tr[i]), 16); k6[i] = m6
+                        i = c7[idx]; m7 = k7[i]
+                        if m7 is None: m7 = int_(c7.translate(tr[i]), 16); k7[i] = m7
+                        d = (base + m0 + m1_ + m2 + m3 + m4 + m5 + m6 + m7) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 3:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        d = ((m0 & m1) | (m2 & (m0 | m1))) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - bl // 3
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 8); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 8); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 8); k2[i] = m2
+                        d = (base + m0 + m1_ + m2) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 9:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        i3 = c3[idx]; m3 = k3[i3]
-                        if m3 is None: m3 = int_(c3.translate(tr[i3]), 2); k3[i3] = m3
-                        i4 = c4[idx]; m4 = k4[i4]
-                        if m4 is None: m4 = int_(c4.translate(tr[i4]), 2); k4[i4] = m4
-                        i5 = c5[idx]; m5 = k5[i5]
-                        if m5 is None: m5 = int_(c5.translate(tr[i5]), 2); k5[i5] = m5
-                        i6 = c6[idx]; m6 = k6[i6]
-                        if m6 is None: m6 = int_(c6.translate(tr[i6]), 2); k6[i6] = m6
-                        i7 = c7[idx]; m7 = k7[i7]
-                        if m7 is None: m7 = int_(c7.translate(tr[i7]), 2); k7[i7] = m7
-                        i8 = c8[idx]; m8 = k8[i8]
-                        if m8 is None: m8 = int_(c8.translate(tr[i8]), 2); k8[i8] = m8
-                        a01 = m0 & m1; a23 = m2 & m3; a45 = m4 & m5; a67 = m6 & m7
-                        la = a01 & a23; lm = (a01 & (m2 | m3)) | (a23 & (m0 | m1))
-                        ra = a45 & a67; rm = (a45 & (m6 | m7)) | (a67 & (m4 | m5))
-                        l8a = la & ra; l8m = (la & rm) | (lm & ra)
-                        d = ((l8m & m8) | l8a) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - (bl >> 2)
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 16); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 16); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 16); k2[i] = m2
+                        i = c3[idx]; m3 = k3[i]
+                        if m3 is None: m3 = int_(c3.translate(tr[i]), 16); k3[i] = m3
+                        i = c4[idx]; m4 = k4[i]
+                        if m4 is None: m4 = int_(c4.translate(tr[i]), 16); k4[i] = m4
+                        i = c5[idx]; m5 = k5[i]
+                        if m5 is None: m5 = int_(c5.translate(tr[i]), 16); k5[i] = m5
+                        i = c6[idx]; m6 = k6[i]
+                        if m6 is None: m6 = int_(c6.translate(tr[i]), 16); k6[i] = m6
+                        i = c7[idx]; m7 = k7[i]
+                        if m7 is None: m7 = int_(c7.translate(tr[i]), 16); k7[i] = m7
+                        i = c8[idx]; m8_ = k8[i]
+                        if m8_ is None: m8_ = int_(c8.translate(tr[i]), 16); k8[i] = m8_
+                        d = (m0 + m1_ + m2 + m3 + m4 + m5 + m6 + m7 + m8_) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 10:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        i2 = c2[idx]; m2 = k2[i2]
-                        if m2 is None: m2 = int_(c2.translate(tr[i2]), 2); k2[i2] = m2
-                        i3 = c3[idx]; m3 = k3[i3]
-                        if m3 is None: m3 = int_(c3.translate(tr[i3]), 2); k3[i3] = m3
-                        i4 = c4[idx]; m4 = k4[i4]
-                        if m4 is None: m4 = int_(c4.translate(tr[i4]), 2); k4[i4] = m4
-                        i5 = c5[idx]; m5 = k5[i5]
-                        if m5 is None: m5 = int_(c5.translate(tr[i5]), 2); k5[i5] = m5
-                        i6 = c6[idx]; m6 = k6[i6]
-                        if m6 is None: m6 = int_(c6.translate(tr[i6]), 2); k6[i6] = m6
-                        i7 = c7[idx]; m7 = k7[i7]
-                        if m7 is None: m7 = int_(c7.translate(tr[i7]), 2); k7[i7] = m7
-                        i8 = c8[idx]; m8 = k8[i8]
-                        if m8 is None: m8 = int_(c8.translate(tr[i8]), 2); k8[i8] = m8
-                        i9 = c9[idx]; m9 = k9[i9]
-                        if m9 is None: m9 = int_(c9.translate(tr[i9]), 2); k9[i9] = m9
-                        a01 = m0 & m1; a23 = m2 & m3; a45 = m4 & m5; a67 = m6 & m7; a89 = m8 & m9
-                        la = a01 & a23; lm = (a01 & (m2 | m3)) | (a23 & (m0 | m1))
-                        ra = a45 & a67; rm = (a45 & (m6 | m7)) | (a67 & (m4 | m5))
-                        l8a = la & ra; l8m = (la & rm) | (lm & ra)
-                        d = ((l8a & (m8 | m9)) | (l8m & a89)) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - (bl >> 2)
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 16); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 16); k1[i] = m1_
+                        i = c2[idx]; m2 = k2[i]
+                        if m2 is None: m2 = int_(c2.translate(tr[i]), 16); k2[i] = m2
+                        i = c3[idx]; m3 = k3[i]
+                        if m3 is None: m3 = int_(c3.translate(tr[i]), 16); k3[i] = m3
+                        i = c4[idx]; m4 = k4[i]
+                        if m4 is None: m4 = int_(c4.translate(tr[i]), 16); k4[i] = m4
+                        i = c5[idx]; m5 = k5[i]
+                        if m5 is None: m5 = int_(c5.translate(tr[i]), 16); k5[i] = m5
+                        i = c6[idx]; m6 = k6[i]
+                        if m6 is None: m6 = int_(c6.translate(tr[i]), 16); k6[i] = m6
+                        i = c7[idx]; m7 = k7[i]
+                        if m7 is None: m7 = int_(c7.translate(tr[i]), 16); k7[i] = m7
+                        i = c8[idx]; m8_ = k8[i]
+                        if m8_ is None: m8_ = int_(c8.translate(tr[i]), 16); k8[i] = m8_
+                        i = c9[idx]; m9 = k9[i]
+                        if m9 is None: m9 = int_(c9.translate(tr[i]), 16); k9[i] = m9
+                        s_ = m0 + m1_ + m2 + m3 + m4 + m5 + m6 + m7 + m8_ + m9
+                        d = (s_ & (s_ << 3)) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 elif length == 2:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
-                        i0 = c0[idx]; m0 = k0[i0]
-                        if m0 is None: m0 = int_(c0.translate(tr[i0]), 2); k0[i0] = m0
-                        i1 = c1[idx]; m1 = k1[i1]
-                        if m1 is None: m1 = int_(c1.translate(tr[i1]), 2); k1[i1] = m1
-                        d = (m0 | m1) & rem
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - bl // 3
+                        i = c0[idx]; m0 = k0[i]
+                        if m0 is None: m0 = int_(c0.translate(tr[i]), 8); k0[i] = m0
+                        i = c1[idx]; m1_ = k1[i]
+                        if m1_ is None: m1_ = int_(c1.translate(tr[i]), 8); k1[i] = m1_
+                        d = (base + m0 + m1_) & rem
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
                 else:
                     while cur:
-                        lsb = cur & -cur; cur ^= lsb; idx = n - lsb.bit_length()
+                        bl = cur.bit_length(); cur ^= 1 << (bl - 1); idx = n - bl
                         acc = rem
                         for p in range(length):
                             pref[p] = acc
-                            m = _mget(cols[p], masks[p], cols[p][idx])
+                            cp = cols[p]
+                            ch = cp[idx]
+                            kp = masks[p]
+                            m = kp[ch]
+                            if m is None:
+                                m = int_(cp.translate(tr[ch]), 2)
+                                kp[ch] = m
                             ms[p] = m
                             acc &= m
                         suf = rem
@@ -361,7 +423,7 @@ def solve(data: bytes) -> bytes:
                                 break
                         if d:
                             if d & oth_cur: ans = dist; break
-                            nxt |= d; rem ^= d
+                            nxt |= d
 
                 if ans != -1:
                     break
@@ -375,14 +437,23 @@ def solve(data: bytes) -> bytes:
 
 
 def main() -> None:
-    in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
     for name in os.listdir(in_dir):
         if name.endswith(".in"):
-            with open(os.path.join(in_dir, name), "rb") as f:
-                data = f.read()
-            with open(os.path.join(out_dir, name[:-3] + ".out"), "wb") as f:
-                f.write(solve(data))
+            fd = os.open(f"{in_dir}/{name}", os.O_RDONLY)
+            sz = os.fstat(fd).st_size
+            data = os.read(fd, sz)
+            while len(data) < sz:
+                chunk = os.read(fd, sz - len(data))
+                if not chunk:
+                    break
+                data += chunk
+            os.close(fd)
+            res = solve(data)
+            fd = os.open(f"{out_dir}/{name[:-3]}.out", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            os.write(fd, res)
+            os.close(fd)
 
 
 if __name__ == "__main__":
